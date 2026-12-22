@@ -1,1 +1,941 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Undertale Multiplayer - Sans Battle</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  body, html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #000;
+    color: #fff;
+    font-family: 'Press Start 2P', monospace;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #game-container {
+    position: relative;
+    width: 100%;
+    max-width: 640px;
+    aspect-ratio: 4 / 3;
+    background: #000;
+    border: 3px solid #fff;
+    overflow: hidden;
+  }
+
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+  }
+
+  .overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.92);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    z-index: 20;
+    padding: 16px;
+    text-align: center;
+  }
+
+  .hidden { display: none !important; }
+
+  h1 {
+    font-size: 18px;
+    color: #ffde59;
+    margin: 0 0 8px 0;
+    text-shadow: 2px 2px #b34700;
+  }
+
+  button, input {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 11px;
+    padding: 10px 14px;
+    background: #000;
+    color: #fff;
+    border: 3px solid #ff9900;
+    cursor: pointer;
+    outline: none;
+  }
+
+  button:hover, button:active {
+    background: #ff9900;
+    color: #000;
+  }
+
+  input {
+    width: 180px;
+    text-align: center;
+    text-transform: uppercase;
+    border-color: #fff;
+  }
+
+  #status-bar {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 8px;
+    z-index: 10;
+    pointer-events: none;
+    text-shadow: 1px 1px #000;
+  }
+
+  #dialogue-box {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    right: 10px;
+    background: #000;
+    border: 4px solid #fff;
+    padding: 10px 12px;
+    font-size: 10px;
+    line-height: 1.5;
+    z-index: 15;
+    min-height: 58px;
+    cursor: pointer;
+  }
+
+  #battle-hud {
+    width: 100%;
+    max-width: 640px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 10px;
+    background: #000;
+    gap: 8px;
+  }
+
+  #dpad {
+    display: grid;
+    grid-template-columns: repeat(3, 38px);
+    grid-template-rows: repeat(3, 38px);
+    gap: 2px;
+  }
+
+  .dpad-btn {
+    padding: 0;
+    font-size: 12px;
+    border: 2px solid #888;
+    background: #111;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dpad-btn:active { background: #fff; color: #000; }
+
+  #fight-btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    border: 3px solid #ff9900;
+    color: #ff9900;
+    font-size: 12px;
+    background: #000;
+  }
+
+  #fight-btn:active, #fight-btn.ready {
+    background: #ff9900;
+    color: #000;
+  }
+
+  #hp-info {
+    font-size: 9px;
+    text-align: center;
+  }
+
+  .hp-bar-outer {
+    width: 110px;
+    height: 12px;
+    background: #c00;
+    border: 2px solid #fff;
+    margin-top: 4px;
+  }
+
+  .hp-bar-inner {
+    height: 100%;
+    background: #ff0;
+    width: 100%;
+    transition: width 0.1s;
+  }
+
+  #fade-overlay {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.8s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    z-index: 30;
+  }
+
+  #fade-overlay.show {
+    opacity: 1;
+    pointer-events: auto;
+  }
+</style>
+</head>
+<body>
+
+<div id="game-container">
+  <canvas id="game" width="640" height="480"></canvas>
+
+  <div id="status-bar">
+    <span id="room-label">SOLO</span>
+    <span id="net-label"></span>
+  </div>
+
+  <!-- Menu Inicial -->
+  <div id="menu-screen" class="overlay">
+    <h1>UNDERTALE MULTIPLAYER</h1>
+    <button onclick="startSolo()">MODO SOLO</button>
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center;">
+      <input id="room-code" maxlength="6" placeholder="COD 6">
+      <button onclick="startMultiplayer()">MULTIPLAYER</button>
+    </div>
+    <p style="font-size:8px; color:#aaa; max-width:340px; line-height:1.6;">
+      Ande pelo palácio até o Sans no final da sala.
+    </p>
+  </div>
+
+  <!-- Caixa de Diálogo -->
+  <div id="dialogue-box" class="hidden"></div>
+
+  <!-- Fade de Vitória / Derrota -->
+  <div id="fade-overlay">
+    <h1 id="end-title">VOCE GANHOU</h1>
+    <button onclick="resetFullGame()">TENTAR NOVAMENTE?</button>
+  </div>
+</div>
+
+<!-- Controles e HUD inferior -->
+<div id="battle-hud">
+  <div id="dpad">
+    <div></div>
+    <button class="dpad-btn" data-dir="up">▲</button>
+    <div></div>
+    <button class="dpad-btn" data-dir="left">◄</button>
+    <div></div>
+    <button class="dpad-btn" data-dir="right">►</button>
+    <div></div>
+    <button class="dpad-btn" data-dir="down">▼</button>
+    <div></div>
+  </div>
+
+  <div id="hp-info">
+    <div id="hp-text">HP 92 / 92</div>
+    <div class="hp-bar-outer"><div id="hp-bar" class="hp-bar-inner"></div></div>
+  </div>
+
+  <button id="fight-btn" onclick="onFightClick()">
+    <svg width="16" height="16" viewBox="0 0 8 8" style="image-rendering:pixelated">
+      <rect x="6" y="0" width="2" height="2" fill="#ff9900"/>
+      <rect x="5" y="1" width="2" height="2" fill="#ff9900"/>
+      <rect x="4" y="2" width="2" height="2" fill="#ff9900"/>
+      <rect x="3" y="3" width="2" height="2" fill="#ff9900"/>
+      <rect x="1" y="4" width="3" height="1" fill="#ff9900"/>
+      <rect x="2" y="5" width="2" height="2" fill="#ff9900"/>
+      <rect x="0" y="6" width="2" height="2" fill="#ff9900"/>
+    </svg>
+    ATACAR
+  </button>
+</div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = 640, H = 480;
+
+// ================== ESTADO GLOBAL ==================
+const MY_ID = 'p_' + Math.random().toString(36).slice(2, 8);
+let client = null;
+let topic = '';
+let isMultiplayer = false;
+let isHost = true;
+let roomCode = '';
+let netT = 0;
+
+let mode = 'menu'; // menu, hall, wait, dialogue, battle, attack, win, dead
+let players = {}; // { id: { x, y, hp, dead, nearSans, hx, hy, attacked } }
+let myPlayer = { x: 80, y: 310, hp: 92, dead: false, nearSans: false, hx: 320, hy: 310, attacked: false };
+players[MY_ID] = myPlayer;
+
+let sansHP = 50;
+let sansShake = 0;
+let sansDying = false;
+let sansParticles = [];
+
+// Arena de batalha
+const box = { x: 180, y: 220, w: 280, h: 170 };
+let bones = [];
+let blasters = []; // Gaster Blasters (bichos voadores brancos)
+let battleTimer = 0;
+let attackTimer = 0;
+let turnCount = 0;
+let blasterCooldown = 2.0;
+
+// Minigame de ataque
+let barPos = 0;
+let barDir = 1;
+let dmgPopups = [];
+
+// Diálogo
+const dialogues = [
+  "* heh... surpreso de ver tanta gente lutando contra uma simples caveira.",
+  "* parece que todo mundo quer ter um tempo ruim hoje. vamos nessa!"
+];
+let dlgIndex = 0;
+let dlgChar = 0;
+let dlgTimer = 0;
+
+// Controles
+const keys = { up: false, down: false, left: false, right: false };
+
+// ================== ÁUDIO (MEGALOVANIA SUAVE) ==================
+let audioCtx = null;
+let musicInterval = null;
+function startMusic() {
+  if (musicInterval) return;
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const notes = [293.66, 293.66, 587.33, 440, 415.30, 392, 349.23, 293.66, 349.23, 392];
+    let idx = 0;
+    musicInterval = setInterval(() => {
+      if (mode !== 'battle' && mode !== 'attack') return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = notes[idx % notes.length];
+      gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.16);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.17);
+      idx++;
+    }, 190);
+  } catch (e) {}
+}
+
+// ================== MQTT MULTIPLAYER ==================
+function connectMQTT(code) {
+  roomCode = code.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'SANS01';
+  topic = 'undertale_sans_sala/' + roomCode;
+  document.getElementById('room-label').textContent = 'SALA: ' + roomCode;
+  document.getElementById('net-label').textContent = 'CONECTANDO...';
+
+  const clientId = MY_ID + '_' + Date.now().toString(36);
+  client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+    clientId,
+    clean: true,
+    keepalive: 20,
+    reconnectPeriod: 1200,
+    connectTimeout: 8000
+  });
+
+  client.on('connect', () => {
+    document.getElementById('net-label').textContent = 'ONLINE';
+    client.subscribe(topic);
+    sendMsg({ type: 'join', pos: myPlayer });
+  });
+
+  client.on('reconnect', () => {
+    document.getElementById('net-label').textContent = 'RECONECTANDO';
+    sendMsg({ type: 'join', pos: myPlayer });
+  });
+
+  client.on('message', (t, payload) => {
+    let d;
+    try { d = JSON.parse(payload.toString()); } catch (e) { return; }
+    if (!d || d.from === MY_ID) return;
+
+    if (d.type === 'join') {
+      players[d.from] = d.pos || { x: 80, y: 310, hp: 92, dead: false, nearSans: false, hx: 320, hy: 310, attacked: false };
+      if (d.from < MY_ID) isHost = false;
+      sendMsg({ type: 'pos', pos: myPlayer });
+      if (isHost) sendMsg({ type: 'syncAll', sansHP, mode, turnCount });
+    } else if (d.type === 'pos') {
+      players[d.from] = d.pos;
+    } else if (d.type === 'syncAll') {
+      if (typeof d.sansHP === 'number') sansHP = d.sansHP;
+      if (d.mode && mode === 'hall' && d.mode === 'dialogue') startDialogue();
+    } else if (d.type === 'hit') {
+      applySansDamage(d.dmg);
+    } else if (d.type === 'attacked') {
+      if (players[d.from]) players[d.from].attacked = true;
+    } else if (d.type === 'startBattle') {
+      if (mode !== 'battle' && mode !== 'attack') startDialogue();
+    } else if (d.type === 'reset') {
+      resetFullGame(true);
+    } else if (d.type === 'leave') {
+      delete players[d.from];
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (client && client.connected) {
+      sendMsg({ type: 'leave' });
+    }
+  });
+}
+
+function sendMsg(obj) {
+  if (!isMultiplayer || !client || !client.connected) return;
+  obj.from = MY_ID;
+  client.publish(topic, JSON.stringify(obj), { qos: 0 });
+}
+
+// ================== SPRITES EM PIXEL ART ==================
+function drawSans(cx, cy, scale = 4) {
+  const shakeX = sansShake > 0 ? Math.sin(sansShake * 50) * 6 : 0;
+  ctx.save();
+  ctx.translate(cx + shakeX, cy);
+
+  // Cabeça (pixel art branca com contorno)
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-10*scale, -16*scale, 20*scale, 16*scale);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-9*scale, -15*scale, 18*scale, 14*scale);
+  // Olhos
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-6*scale, -11*scale, 4*scale, 4*scale);
+  ctx.fillRect(2*scale, -11*scale, 4*scale, 4*scale);
+  if (mode === 'battle' || mode === 'attack') {
+    ctx.fillStyle = '#00d9ff';
+    ctx.fillRect(-5*scale, -10*scale, 2*scale, 2*scale);
+  }
+  // Nariz
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-1*scale, -7*scale, 2*scale, 2*scale);
+  // Sorriso
+  ctx.fillRect(-6*scale, -4*scale, 12*scale, 2*scale);
+
+  // Jaqueta azul
+  ctx.fillStyle = '#2d4ba6';
+  ctx.fillRect(-11*scale, 0, 22*scale, 12*scale);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-4*scale, 0, 8*scale, 10*scale);
+  ctx.fillStyle = '#999';
+  ctx.fillRect(-9*scale, 0, 5*scale, 3*scale);
+  ctx.fillRect(4*scale, 0, 5*scale, 3*scale);
+
+  // Shorts pretos e chinelos
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-8*scale, 12*scale, 16*scale, 5*scale);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-9*scale, 17*scale, 6*scale, 3*scale);
+  ctx.fillRect(3*scale, 17*scale, 6*scale, 3*scale);
+
+  ctx.restore();
+}
+
+function drawFrisk(x, y, isMe) {
+  const s = 3;
+  ctx.save();
+  ctx.translate(x, y);
+  // Cabelo
+  ctx.fillStyle = '#3b1c0c';
+  ctx.fillRect(-6*s, -12*s, 12*s, 10*s);
+  // Rosto
+  ctx.fillStyle = '#ffcb05';
+  ctx.fillRect(-4*s, -8*s, 8*s, 6*s);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-3*s, -6*s, 2*s, 1*s);
+  ctx.fillRect(1*s, -6*s, 2*s, 1*s);
+  // Camisa azul/roxa
+  ctx.fillStyle = '#4aa3df';
+  ctx.fillRect(-5*s, -2*s, 10*s, 8*s);
+  ctx.fillStyle = '#ff44dd';
+  ctx.fillRect(-5*s, 0, 10*s, 2*s);
+  // Pernas
+  ctx.fillStyle = '#2d1a10';
+  ctx.fillRect(-4*s, 6*s, 3*s, 3*s);
+  ctx.fillRect(1*s, 6*s, 3*s, 3*s);
+  if (isMe) {
+    ctx.fillStyle = '#00d9ff';
+    ctx.fillRect(-2, -16*s, 4, 4);
+  }
+  ctx.restore();
+}
+
+function drawHeart(x, y, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  const s = 2;
+  ctx.fillRect(-4*s, -3*s, 3*s, 3*s);
+  ctx.fillRect(1*s, -3*s, 3*s, 3*s);
+  ctx.fillRect(-5*s, -1*s, 10*s, 3*s);
+  ctx.fillRect(-4*s, 2*s, 8*s, 2*s);
+  ctx.fillRect(-2*s, 4*s, 4*s, 2*s);
+  ctx.restore();
+}
+
+// ================== GASTER BLASTER (BICHO VOADOR BRANCO) ==================
+function spawnGasterBlaster() {
+  const fromLeft = Math.random() < 0.5;
+  const targetY = box.y + 30 + Math.random() * (box.h - 60);
+  blasters.push({
+    x: fromLeft ? box.x - 65 : box.x + box.w + 65,
+    y: targetY,
+    dir: fromLeft ? 1 : -1,
+    timer: 0, // 0..1s aparece, 1..3s espera carregando, 3..3.8s atira raio gigante
+    hitPlayers: false
+  });
+}
+
+function drawGasterBlaster(b) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.scale(b.dir, 1);
+
+  // Fase 1 (0..1s): Aparece
+  let alpha = Math.min(1, b.timer / 0.4);
+  ctx.globalAlpha = alpha;
+
+  // Crânio voador branco
+  ctx.fillStyle = '#000';
+  ctx.fillRect(-22, -20, 44, 40);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-19, -17, 38, 34);
+  // Chifres/orelhas do crânio
+  ctx.fillRect(-26, -24, 10, 12);
+  ctx.fillRect(-26, 12, 10, 12);
+  // Olhos brilhando durante carregamento
+  ctx.fillStyle = b.timer >= 1 && b.timer < 3 ? '#00e5ff' : '#000';
+  ctx.fillRect(0, -10, 10, 7);
+  ctx.fillRect(0, 3, 10, 7);
+  // Boca abrindo quando atira
+  const mouthOpen = b.timer >= 3 ? 12 : (b.timer >= 1 ? 5 : 2);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(10, -mouthOpen, 12, mouthOpen * 2);
+
+  // Aviso de carregamento (1s a 3s)
+  if (b.timer >= 1 && b.timer < 3) {
+    const pulse = Math.sin(b.timer * 25) * 0.4 + 0.6;
+    ctx.strokeStyle = `rgba(0, 229, 255, ${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(20, 0);
+    ctx.lineTo(420, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Raio gigante de energia (3s a 3.8s)
+  if (b.timer >= 3 && b.timer < 3.8) {
+    const beamH = 44 + Math.sin(b.timer * 60) * 6;
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(18, -beamH / 2 - 6, 460, beamH + 12);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(18, -beamH / 2, 460, beamH);
+  }
+
+  ctx.restore();
+}
+// ================== LÓGICA DO JOGO ==================
+function startSolo() {
+  isMultiplayer = false;
+  document.getElementById('menu-screen').classList.add('hidden');
+  mode = 'hall';
+}
+
+function startMultiplayer() {
+  isMultiplayer = true;
+  const code = document.getElementById('room-code').value || 'SANS01';
+  document.getElementById('menu-screen').classList.add('hidden');
+  connectMQTT(code);
+  mode = 'hall';
+}
+
+function startDialogue() {
+  mode = 'dialogue';
+  dlgIndex = 0;
+  dlgChar = 0;
+  document.getElementById('dialogue-box').classList.remove('hidden');
+  document.getElementById('dialogue-box').onclick = advanceDialogue;
+  startMusic();
+}
+
+function advanceDialogue() {
+  if (dlgChar < dialogues[dlgIndex].length) {
+    dlgChar = dialogues[dlgIndex].length;
+  } else {
+    dlgIndex++;
+    dlgChar = 0;
+    if (dlgIndex >= dialogues.length) {
+      document.getElementById('dialogue-box').classList.add('hidden');
+      startBattleTurn();
+    }
+  }
+}
+
+function startBattleTurn() {
+  mode = 'battle';
+  battleTimer = 8;
+  bones = [];
+  blasters = [];
+  blasterCooldown = 0.8;
+  myPlayer.attacked = false;
+  Object.values(players).forEach(p => { p.hx = box.x + box.w/2; p.hy = box.y + box.h/2; });
+}
+
+function startAttackTurn() {
+  mode = 'attack';
+  attackTimer = 10;
+  barPos = 0;
+  barDir = 1;
+  myPlayer.attacked = false;
+  Object.values(players).forEach(p => p.attacked = false);
+  document.getElementById('fight-btn').classList.add('ready');
+}
+
+function onFightClick() {
+  if (mode !== 'attack' || myPlayer.dead || myPlayer.attacked) return;
+  myPlayer.attacked = true;
+  document.getElementById('fight-btn').classList.remove('ready');
+  const distCenter = Math.abs(barPos - 0.5);
+  const dmg = distCenter < 0.08 ? 5 : 3;
+  applySansDamage(dmg);
+  sendMsg({ type: 'hit', dmg });
+  sendMsg({ type: 'attacked' });
+}
+
+function applySansDamage(dmg) {
+  sansHP = Math.max(0, sansHP - dmg);
+  sansShake = 0.5;
+  dmgPopups.push({ text: '-' + dmg, x: 320, y: 100, life: 1.0 });
+  if (sansHP <= 0 && !sansDying) {
+    sansDying = true;
+    for (let i = 0; i < 40; i++) {
+      sansParticles.push({
+        x: 320 + (Math.random() - 0.5) * 60,
+        y: 130 + (Math.random() - 0.5) * 60,
+        vx: (Math.random() - 0.5) * 120,
+        vy: Math.random() * 80 - 20
+      });
+    }
+    setTimeout(() => {
+      mode = 'win';
+      document.getElementById('end-title').textContent = 'VOCE GANHOU';
+      document.getElementById('fade-overlay').classList.add('show');
+    }, 1200);
+  }
+}
+
+function resetFullGame(fromNet = false) {
+  sansHP = 50;
+  sansDying = false;
+  sansParticles = [];
+  bones = [];
+  blasters = [];
+  myPlayer.hp = 92;
+  myPlayer.dead = false;
+  myPlayer.x = 80;
+  myPlayer.y = 310;
+  myPlayer.nearSans = false;
+  document.getElementById('fade-overlay').classList.remove('show');
+  document.getElementById('dialogue-box').classList.add('hidden');
+  mode = 'hall';
+  if (!fromNet) sendMsg({ type: 'reset' });
+}
+
+// ================== UPDATE ==================
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function update(dt) {
+  if (sansShake > 0) sansShake = Math.max(0, sansShake - dt);
+  dmgPopups.forEach(p => { p.y -= 25 * dt; p.life -= dt; });
+  dmgPopups = dmgPopups.filter(p => p.life > 0);
+
+  if (sansDying) {
+    sansParticles.forEach(pt => { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 150 * dt; });
+  }
+
+  // Envio de posição (~60ms)
+  netT += dt;
+  if (isMultiplayer && netT > 0.06) {
+    netT = 0;
+    sendMsg({ type: 'pos', pos: myPlayer });
+  }
+
+  // Movimento no palácio
+  if (mode === 'hall' || mode === 'wait') {
+    const spd = 150 * dt;
+    if (keys.left) myPlayer.x -= spd;
+    if (keys.right) myPlayer.x += spd;
+    if (keys.up) myPlayer.y -= spd;
+    if (keys.down) myPlayer.y += spd;
+    myPlayer.x = Math.max(20, Math.min(W - 20, myPlayer.x));
+    myPlayer.y = Math.max(240, Math.min(H - 20, myPlayer.y));
+
+    myPlayer.nearSans = Math.hypot(myPlayer.x - 520, myPlayer.y - 310) < 90;
+    const allNear = Object.values(players).every(p => p.nearSans);
+    if (myPlayer.nearSans) {
+      if (allNear && isHost) {
+        startDialogue();
+        sendMsg({ type: 'startBattle' });
+      } else {
+        mode = 'wait';
+      }
+    } else if (mode === 'wait') {
+      mode = 'hall';
+    }
+  }
+
+  // Diálogo
+  if (mode === 'dialogue') {
+    dlgTimer += dt;
+    if (dlgTimer > 0.04) {
+      dlgTimer = 0;
+      if (dlgChar < dialogues[dlgIndex].length) dlgChar++;
+    }
+    document.getElementById('dialogue-box').textContent = dialogues[dlgIndex].slice(0, dlgChar);
+  }
+
+  // Batalha (desviar dos ossos e Gaster Blasters)
+  if (mode === 'battle') {
+    battleTimer -= dt;
+    const spd = 175 * dt;
+    if (!myPlayer.dead) {
+      if (keys.left) myPlayer.hx -= spd;
+      if (keys.right) myPlayer.hx += spd;
+      if (keys.up) myPlayer.hy -= spd;
+      if (keys.down) myPlayer.hy += spd;
+      myPlayer.hx = Math.max(box.x + 12, Math.min(box.x + box.w - 12, myPlayer.hx));
+      myPlayer.hy = Math.max(box.y + 12, Math.min(box.y + box.h - 12, myPlayer.hy));
+    }
+
+    // Spawna ossos
+    if (Math.random() < dt * 2.2) {
+      bones.push({ x: box.x + box.w, y: box.y + 20 + Math.random() * (box.h - 40), vx: -150 });
+    }
+    bones.forEach(b => b.x += b.vx * dt);
+    bones = bones.filter(b => b.x > box.x - 20);
+
+    // Colisão com ossos
+    if (!myPlayer.dead) {
+      for (const b of bones) {
+        if (Math.abs(myPlayer.hx - b.x) < 12 && Math.abs(myPlayer.hy - b.y) < 18) {
+          myPlayer.hp = Math.max(0, myPlayer.hp - 12 * dt * 3);
+        }
+      }
+    }
+
+    // Gaster Blasters (1s aparece, 2s espera, atira raio gigante)
+    blasterCooldown -= dt;
+    if (blasterCooldown <= 0) {
+      spawnGasterBlaster();
+      blasterCooldown = 3.2;
+    }
+    blasters.forEach(b => {
+      b.timer += dt;
+      if (b.timer >= 3 && b.timer < 3.8 && !myPlayer.dead && !b.hitPlayers) {
+        // Verifica se o jogador está dentro do raio horizontal gigante
+        if (Math.abs(myPlayer.hy - b.y) < 26) {
+          myPlayer.hp = Math.max(0, myPlayer.hp - 18); // Tira média de vida (18 HP)
+          b.hitPlayers = true;
+        }
+      }
+    });
+    blasters = blasters.filter(b => b.timer < 4.0);
+
+    // Verifica morte
+    if (myPlayer.hp <= 0) myPlayer.dead = true;
+    const allDead = Object.values(players).every(p => p.dead);
+    if (allDead) {
+      mode = 'dead';
+      document.getElementById('end-title').textContent = 'TENTAR DENOVO?';
+      document.getElementById('fade-overlay').classList.add('show');
+    }
+
+    if (battleTimer <= 0 && !sansDying) {
+      startAttackTurn();
+    }
+  }
+
+  // Turno de ataque (máx 10 segundos)
+  if (mode === 'attack') {
+    attackTimer -= dt;
+    barPos += barDir * dt * 0.9;
+    if (barPos >= 1) { barPos = 1; barDir = -1; }
+    if (barPos <= 0) { barPos = 0; barDir = 1; }
+
+    const allAttacked = Object.values(players).every(p => p.dead || p.attacked);
+    if (allAttacked || attackTimer <= 0) {
+      document.getElementById('fight-btn').classList.remove('ready');
+      if (!sansDying) startBattleTurn();
+    }
+  }
+
+  // Atualiza HUD HP
+  document.getElementById('hp-text').textContent = `HP ${Math.ceil(myPlayer.hp)} / 92`;
+  document.getElementById('hp-bar').style.width = `${(myPlayer.hp / 92) * 100}%`;
+}
+
+// ================== RENDERIZAÇÃO ==================
+function drawHall() {
+  // Fundo dourado do Palácio (Judgment Hall)
+  ctx.fillStyle = '#ffd966';
+  ctx.fillRect(0, 0, W, 280);
+  // Janelas
+  for (let i = 0; i < 3; i++) {
+    const jx = 70 + i * 200;
+    ctx.fillStyle = '#fff5cc';
+    ctx.fillRect(jx, 60, 100, 160);
+    ctx.strokeStyle = '#b45f06';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(jx, 60, 100, 160);
+  }
+  // Pilares
+  ctx.fillStyle = '#a65a0d';
+  for (let i = 0; i < 4; i++) ctx.fillRect(i * 200, 0, 48, 280);
+  // Chão quadriculado
+  for (let y = 280; y < H; y += 40) {
+    for (let x = 0; x < W; x += 40) {
+      ctx.fillStyle = ((x / 40 + y / 40) % 2 === 0) ? '#f6b26b' : '#e69138';
+      ctx.fillRect(x, y, 40, 40);
+    }
+  }
+
+  drawSans(520, 290, 2.5);
+  Object.entries(players).forEach(([id, p]) => drawFrisk(p.x, p.y, id === MY_ID));
+
+  if (mode === 'wait') {
+    ctx.fillStyle = '#fff';
+    ctx.font = '12px "Press Start 2P"';
+    ctx.textAlign = 'center';
+    ctx.fillText('Esperando jogadores...', W / 2, 180);
+  }
+}
+
+function draw() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+
+  if (mode === 'hall' || mode === 'wait') {
+    drawHall();
+    return;
+  }
+
+  // Tela de Batalha / Diálogo
+  if (!sansDying) {
+    drawSans(320, 115, 3.8);
+  } else {
+    ctx.fillStyle = '#fff';
+    sansParticles.forEach(pt => ctx.fillRect(pt.x, pt.y, 6, 6));
+  }
+
+  // Vida do Sans
+  ctx.fillStyle = '#fff';
+  ctx.font = '12px "Press Start 2P"';
+  ctx.textAlign = 'center';
+  ctx.fillText(`SANS HP: ${sansHP}/50`, 320, 32);
+
+  // Arena branca
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(box.x, box.y, box.w, box.h);
+
+  if (mode === 'battle') {
+    // Ossos
+    ctx.fillStyle = '#fff';
+    bones.forEach(b => ctx.fillRect(b.x - 5, b.y - 16, 10, 32));
+
+    // Gaster Blasters (bichos voadores brancos + raio)
+    blasters.forEach(b => drawGasterBlaster(b));
+
+    // Corações (azul para o jogador local, vermelho para os outros)
+    Object.entries(players).forEach(([id, p]) => {
+      if (!p.dead) drawHeart(p.hx, p.hy, id === MY_ID ? '#00bfff' : '#ff0000');
+    });
+  } else if (mode === 'attack') {
+    // Barra de mira
+    const bx = box.x + 20, bw = box.w - 40;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(bx, box.y + 65, bw, 40);
+    ctx.fillStyle = '#00ff00';
+    ctx.fillRect(bx + bw * 0.45, box.y + 65, bw * 0.1, 40);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(bx + bw * barPos - 4, box.y + 55, 8, 60);
+    ctx.fillStyle = '#ffde59';
+    ctx.font = '10px "Press Start 2P"';
+    ctx.fillText(`ATACAR! (${Math.ceil(attackTimer)}s)`, 320, box.y + 35);
+  }
+
+  // Popups de dano
+  dmgPopups.forEach(p => {
+    ctx.fillStyle = '#ff3333';
+    ctx.font = '16px "Press Start 2P"';
+    ctx.fillText(p.text, p.x, p.y);
+  });
+}
+
+// Controles Teclado + D-Pad
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
+  if (e.key === 'ArrowDown' || e.key === 's') keys.down = true;
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+  if (e.key === ' ' && mode === 'attack') onFightClick();
+});
+window.addEventListener('keyup', e => {
+  if (e.key === 'ArrowUp' || e.key === 'w') keys.up = false;
+  if (e.key === 'ArrowDown' || e.key === 's') keys.down = false;
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+});
+document.querySelectorAll('.dpad-btn').forEach(btn => {
+  const dir = btn.dataset.dir;
+  btn.addEventListener('pointerdown', () => keys[dir] = true);
+  btn.addEventListener('pointerup', () => keys[dir] = false);
+  btn.addEventListener('pointerleave', () => keys[dir] = false);
+});
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
 
