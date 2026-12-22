@@ -50,13 +50,13 @@
   .overlay {
     position: absolute;
     inset: 0;
-    background: rgba(0, 0, 0, 0.92);
+    background: rgba(0, 0, 0, 0.94);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 14px;
-    z-index: 20;
+    z-index: 25;
     padding: 16px;
     text-align: center;
   }
@@ -64,7 +64,7 @@
   .hidden { display: none !important; }
 
   h1 {
-    font-size: 18px;
+    font-size: 16px;
     color: #ffde59;
     margin: 0 0 8px 0;
     text-shadow: 2px 2px #b34700;
@@ -72,13 +72,16 @@
 
   button, input {
     font-family: 'Press Start 2P', monospace;
-    font-size: 11px;
-    padding: 10px 14px;
+    font-size: 10px;
+    padding: 10px 12px;
     background: #000;
     color: #fff;
     border: 3px solid #ff9900;
     cursor: pointer;
     outline: none;
+    touch-action: auto;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   button:hover, button:active {
@@ -87,10 +90,15 @@
   }
 
   input {
-    width: 180px;
+    width: 210px;
     text-align: center;
-    text-transform: uppercase;
     border-color: #fff;
+  }
+
+  #nick-error {
+    color: #ff4444;
+    font-size: 8px;
+    min-height: 12px;
   }
 
   #status-bar {
@@ -104,6 +112,32 @@
     z-index: 10;
     pointer-events: none;
     text-shadow: 1px 1px #000;
+  }
+
+  /* Chat no canto direito antes da batalha */
+  #chat-box {
+    position: absolute;
+    top: 24px;
+    right: 8px;
+    display: flex;
+    gap: 4px;
+    z-index: 18;
+  }
+
+  #chat-input {
+    width: 150px;
+    padding: 6px 8px;
+    font-size: 8px;
+    border: 2px solid #fff;
+    background: rgba(0, 0, 0, 0.85);
+    color: #fff;
+    text-align: left;
+  }
+
+  #chat-send {
+    padding: 6px 8px;
+    font-size: 8px;
+    border: 2px solid #ff9900;
   }
 
   #dialogue-box {
@@ -159,7 +193,7 @@
     padding: 12px 16px;
     border: 3px solid #ff9900;
     color: #ff9900;
-    font-size: 12px;
+    font-size: 11px;
     background: #000;
   }
 
@@ -219,17 +253,32 @@
     <span id="net-label"></span>
   </div>
 
-  <!-- Menu Inicial -->
-  <div id="menu-screen" class="overlay">
+  <!-- Chat no canto direito (aparece no multiplayer antes da batalha) -->
+  <div id="chat-box" class="hidden">
+    <input id="chat-input" maxlength="28" placeholder="DIGITE AQUI!">
+    <button id="chat-send" onclick="sendChatMessage()">OK</button>
+  </div>
+
+  <!-- Tela 1: Escolha de Nick (antes do menu) -->
+  <div id="nick-screen" class="overlay">
+    <h1>ESCOLHA SEU NICK</h1>
+    <input id="nick-input" maxlength="12" placeholder="SEU NICK">
+    <div id="nick-error"></div>
+    <button onclick="confirmNick()">CONTINUAR</button>
+    <p style="font-size:7px; color:#aaa; line-height:1.6;">
+      Use apenas letras e numeros (sem emoji).
+    </p>
+  </div>
+
+  <!-- Tela 2: Menu Inicial -->
+  <div id="menu-screen" class="overlay hidden">
     <h1>UNDERTALE MULTIPLAYER</h1>
+    <div id="menu-nick-display" style="font-size:9px; color:#00d9ff;"></div>
     <button onclick="startSolo()">MODO SOLO</button>
     <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center;">
-      <input id="room-code" maxlength="6" placeholder="COD 6">
+      <input id="room-code" maxlength="6" placeholder="COD 6" style="width:140px; text-transform:uppercase;">
       <button onclick="startMultiplayer()">MULTIPLAYER</button>
     </div>
-    <p style="font-size:8px; color:#aaa; max-width:340px; line-height:1.6;">
-      Ande pelo palácio até o Sans no final da sala.
-    </p>
   </div>
 
   <!-- Caixa de Diálogo -->
@@ -277,10 +326,12 @@
 <script>
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
 const W = 640, H = 480;
 
 // ================== ESTADO GLOBAL ==================
 const MY_ID = 'p_' + Math.random().toString(36).slice(2, 8);
+let myNick = 'PLAYER';
 let client = null;
 let topic = '';
 let isMultiplayer = false;
@@ -288,9 +339,13 @@ let isHost = true;
 let roomCode = '';
 let netT = 0;
 
-let mode = 'menu'; // menu, hall, wait, dialogue, battle, attack, win, dead
-let players = {}; // { id: { x, y, hp, dead, nearSans, hx, hy, attacked } }
-let myPlayer = { x: 80, y: 310, hp: 92, dead: false, nearSans: false, hx: 320, hy: 310, attacked: false };
+let mode = 'nick'; // nick, menu, hall, wait, dialogue, battle, attack, win, dead
+let players = {};
+let myPlayer = {
+  nick: 'PLAYER', x: 80, y: 310, hp: 92, dead: false,
+  nearSans: false, hx: 320, hy: 310, attacked: false,
+  chatMsg: '', chatTimer: 0
+};
 players[MY_ID] = myPlayer;
 
 let sansHP = 50;
@@ -298,35 +353,68 @@ let sansShake = 0;
 let sansDying = false;
 let sansParticles = [];
 
-// Arena de batalha
 const box = { x: 180, y: 220, w: 280, h: 170 };
 let bones = [];
-let blasters = []; // Gaster Blasters (bichos voadores brancos)
+let blasters = [];
 let battleTimer = 0;
 let attackTimer = 0;
-let turnCount = 0;
+let boneCooldown = 0.6;
 let blasterCooldown = 2.0;
 
-// Minigame de ataque
-let barPos = 0;
-let barDir = 1;
+let barPos = 0, barDir = 1;
 let dmgPopups = [];
 
-// Diálogo
 const dialogues = [
   "* heh... surpreso de ver tanta gente lutando contra uma simples caveira.",
   "* parece que todo mundo quer ter um tempo ruim hoje. vamos nessa!"
 ];
-let dlgIndex = 0;
-let dlgChar = 0;
-let dlgTimer = 0;
-
-// Controles
+let dlgIndex = 0, dlgChar = 0, dlgTimer = 0;
 const keys = { up: false, down: false, left: false, right: false };
 
+// ================== VALIDAÇÃO DE NICK (SEM EMOJI) ==================
+const nickInput = document.getElementById('nick-input');
+nickInput.addEventListener('input', () => {
+  nickInput.value = nickInput.value.replace(/[^a-zA-Z0-9_-]/g, '');
+});
+
+function confirmNick() {
+  const val = nickInput.value.trim();
+  const err = document.getElementById('nick-error');
+  if (val.length < 2) {
+    err.textContent = 'Digite ao menos 2 letras/numeros!';
+    return;
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(val)) {
+    err.textContent = 'Sem emoji ou simbolos!';
+    return;
+  }
+  myNick = val.toUpperCase();
+  myPlayer.nick = myNick;
+  document.getElementById('nick-screen').classList.add('hidden');
+  document.getElementById('menu-screen').classList.remove('hidden');
+  document.getElementById('menu-nick-display').textContent = 'NICK: ' + myNick;
+  mode = 'menu';
+}
+
+// ================== CHAT ==================
+function sendChatMessage() {
+  const inp = document.getElementById('chat-input');
+  const txt = inp.value.trim().slice(0, 28);
+  if (!txt) return;
+  myPlayer.chatMsg = txt;
+  myPlayer.chatTimer = 4.5;
+  sendMsg({ type: 'chat', msg: txt });
+  inp.value = '';
+  inp.blur();
+}
+
+document.getElementById('chat-input').addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter') sendChatMessage();
+});
+
 // ================== ÁUDIO (MEGALOVANIA SUAVE) ==================
-let audioCtx = null;
-let musicInterval = null;
+let audioCtx = null, musicInterval = null;
 function startMusic() {
   if (musicInterval) return;
   try {
@@ -359,11 +447,7 @@ function connectMQTT(code) {
 
   const clientId = MY_ID + '_' + Date.now().toString(36);
   client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-    clientId,
-    clean: true,
-    keepalive: 20,
-    reconnectPeriod: 1200,
-    connectTimeout: 8000
+    clientId, clean: true, keepalive: 20, reconnectPeriod: 1200, connectTimeout: 8000
   });
 
   client.on('connect', () => {
@@ -383,12 +467,19 @@ function connectMQTT(code) {
     if (!d || d.from === MY_ID) return;
 
     if (d.type === 'join') {
-      players[d.from] = d.pos || { x: 80, y: 310, hp: 92, dead: false, nearSans: false, hx: 320, hy: 310, attacked: false };
+      players[d.from] = d.pos || { nick: 'PLAYER', x: 80, y: 310, hp: 92, dead: false, nearSans: false, hx: 320, hy: 310, attacked: false, chatMsg: '', chatTimer: 0 };
       if (d.from < MY_ID) isHost = false;
       sendMsg({ type: 'pos', pos: myPlayer });
-      if (isHost) sendMsg({ type: 'syncAll', sansHP, mode, turnCount });
+      if (isHost) sendMsg({ type: 'syncAll', sansHP, mode });
     } else if (d.type === 'pos') {
-      players[d.from] = d.pos;
+      const oldChat = players[d.from]?.chatMsg || '';
+      const oldTimer = players[d.from]?.chatTimer || 0;
+      players[d.from] = { ...d.pos, chatMsg: d.pos.chatMsg || oldChat, chatTimer: d.pos.chatTimer || oldTimer };
+    } else if (d.type === 'chat') {
+      if (players[d.from]) {
+        players[d.from].chatMsg = d.msg;
+        players[d.from].chatTimer = 4.5;
+      }
     } else if (d.type === 'syncAll') {
       if (typeof d.sansHP === 'number') sansHP = d.sansHP;
       if (d.mode && mode === 'hall' && d.mode === 'dialogue') startDialogue();
@@ -406,9 +497,7 @@ function connectMQTT(code) {
   });
 
   window.addEventListener('beforeunload', () => {
-    if (client && client.connected) {
-      sendMsg({ type: 'leave' });
-    }
+    if (client && client.connected) sendMsg({ type: 'leave' });
   });
 }
 
@@ -418,101 +507,124 @@ function sendMsg(obj) {
   client.publish(topic, JSON.stringify(obj), { qos: 0 });
 }
 
-// ================== SPRITES EM PIXEL ART ==================
-function drawSans(cx, cy, scale = 4) {
-  const shakeX = sansShake > 0 ? Math.sin(sansShake * 50) * 6 : 0;
-  ctx.save();
-  ctx.translate(cx + shakeX, cy);
-
-  // Cabeça (pixel art branca com contorno)
-  ctx.fillStyle = '#000';
-  ctx.fillRect(-10*scale, -16*scale, 20*scale, 16*scale);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(-9*scale, -15*scale, 18*scale, 14*scale);
-  // Olhos
-  ctx.fillStyle = '#000';
-  ctx.fillRect(-6*scale, -11*scale, 4*scale, 4*scale);
-  ctx.fillRect(2*scale, -11*scale, 4*scale, 4*scale);
-  if (mode === 'battle' || mode === 'attack') {
-    ctx.fillStyle = '#00d9ff';
-    ctx.fillRect(-5*scale, -10*scale, 2*scale, 2*scale);
+// ================== MATRIZES PIXEL ART FIÉIS AOS PRINTS ==================
+function drawSprite(grid, palette, cx, cy, scale) {
+  const h = grid.length, w = grid[0].length;
+  const ox = cx - (w * scale) / 2;
+  const oy = cy - (h * scale) / 2;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const ch = grid[y][x];
+      if (ch === '.' || !palette[ch]) continue;
+      ctx.fillStyle = palette[ch];
+      ctx.fillRect(Math.floor(ox + x * scale), Math.floor(oy + y * scale), scale, scale);
+    }
   }
-  // Nariz
-  ctx.fillStyle = '#000';
-  ctx.fillRect(-1*scale, -7*scale, 2*scale, 2*scale);
-  // Sorriso
-  ctx.fillRect(-6*scale, -4*scale, 12*scale, 2*scale);
-
-  // Jaqueta azul
-  ctx.fillStyle = '#2d4ba6';
-  ctx.fillRect(-11*scale, 0, 22*scale, 12*scale);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(-4*scale, 0, 8*scale, 10*scale);
-  ctx.fillStyle = '#999';
-  ctx.fillRect(-9*scale, 0, 5*scale, 3*scale);
-  ctx.fillRect(4*scale, 0, 5*scale, 3*scale);
-
-  // Shorts pretos e chinelos
-  ctx.fillStyle = '#111';
-  ctx.fillRect(-8*scale, 12*scale, 16*scale, 5*scale);
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(-9*scale, 17*scale, 6*scale, 3*scale);
-  ctx.fillRect(3*scale, 17*scale, 6*scale, 3*scale);
-
-  ctx.restore();
 }
 
-function drawFrisk(x, y, isMe) {
-  const s = 3;
-  ctx.save();
-  ctx.translate(x, y);
-  // Cabelo
-  ctx.fillStyle = '#3b1c0c';
-  ctx.fillRect(-6*s, -12*s, 12*s, 10*s);
-  // Rosto
-  ctx.fillStyle = '#ffcb05';
-  ctx.fillRect(-4*s, -8*s, 8*s, 6*s);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(-3*s, -6*s, 2*s, 1*s);
-  ctx.fillRect(1*s, -6*s, 2*s, 1*s);
-  // Camisa azul/roxa
-  ctx.fillStyle = '#4aa3df';
-  ctx.fillRect(-5*s, -2*s, 10*s, 8*s);
-  ctx.fillStyle = '#ff44dd';
-  ctx.fillRect(-5*s, 0, 10*s, 2*s);
-  // Pernas
-  ctx.fillStyle = '#2d1a10';
-  ctx.fillRect(-4*s, 6*s, 3*s, 3*s);
-  ctx.fillRect(1*s, 6*s, 3*s, 3*s);
-  if (isMe) {
-    ctx.fillStyle = '#00d9ff';
-    ctx.fillRect(-2, -16*s, 4, 4);
+// Sans (fiel ao print: jaqueta azul, capuz cinza, sorriso branco e contorno preto)
+const SANS_GRID = [
+  "......XXXXXXXX......",
+  "....XXWWWWWWWWXX....",
+  "...XWWWWWWWWWWWWX...",
+  "..XWWWWWWWWWWWWWWX..",
+  "..XWWXXWWWWWWXXWWX..",
+  "..XWWXXWWWWWWXXWWX..",
+  "..XWWWWWWXXWWWWWWX..",
+  "..XWWXWWWWWWWWXWWX..",
+  "...XWWXWXWXWXWXXW...",
+  "....XXWWWWWWWWXX....",
+  "..XXXXBBBBBBBBXXXX..",
+  ".XBBGGXWWWWWWXGGXBX.",
+  ".XBBBBXWWWWWWXBBBBX.",
+  "XBBBBXXWWWWWWXXBBBBX",
+  "XBBBB.XXXXXXXX.BBBBX",
+  ".XXX..XXXXXXXX..XXX.",
+  "......XXX..XXX......",
+  ".....XWWX..XWWX.....",
+  ".....XXXX..XXXX....."
+];
+const SANS_PAL = { X: '#000', W: '#fff', B: '#2d4ba6', G: '#888' };
+
+// Frisk (fiel ao print: cabelo castanho, pele amarela, camisa azul com listras rosa)
+const FRISK_GRID = [
+  "....HHHHHH....",
+  "..HHHHHHHHHH..",
+  ".HHHHHHHHHHHH.",
+  ".HHHYHHHHYHHH.",
+  ".HHYYYYYYYYHH.",
+  ".HHYBYBBYBYHH.",
+  "..HYYYYYYYYH..",
+  "...HYYYYYYH...",
+  "..XBBSSSSBBX..",
+  ".XBPPPPPPPPBX.",
+  ".XBPPPPPPPPBX.",
+  ".XYBBBBBBBBYX.",
+  "..XBBBX.XBBBX.",
+  "..XXXX...XXXX."
+];
+const FRISK_PAL = { H: '#3b1c0c', Y: '#ffcb05', B: '#4aa3df', P: '#ff44dd', S: '#4aa3df', X: '#2d1a10' };
+
+// Coração (fiel ao print)
+const HEART_GRID = [
+  ".XX...XX.",
+  "XXXX.XXXX",
+  "XXXXXXXXX",
+  "XXXXXXXXX",
+  ".XXXXXXX.",
+  "..XXXXX..",
+  "...XXX...",
+  "....X...."
+];
+
+function drawSans(cx, cy, scale = 4) {
+  const shakeX = sansShake > 0 ? Math.sin(sansShake * 50) * 6 : 0;
+  drawSprite(SANS_GRID, SANS_PAL, cx + shakeX, cy, scale);
+  if (mode === 'battle' || mode === 'attack') {
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(cx + shakeX - 4 * scale, cy - 4 * scale, scale, scale);
   }
-  ctx.restore();
+}
+
+function drawFrisk(p, isMe) {
+  drawSprite(FRISK_GRID, FRISK_PAL, p.x, p.y, 3);
+  if (isMultiplayer && (mode === 'hall' || mode === 'wait')) {
+    ctx.font = '8px "Press Start 2P"';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#000';
+    ctx.fillText(p.nick || 'PLAYER', p.x + 1, p.y - 29);
+    ctx.fillStyle = isMe ? '#00e5ff' : '#fff';
+    ctx.fillText(p.nick || 'PLAYER', p.x, p.y - 30);
+
+    // Balão de chat em cima da cabeça
+    if (p.chatTimer > 0 && p.chatMsg) {
+      ctx.font = '8px "Press Start 2P"';
+      const tw = ctx.measureText(p.chatMsg).width + 12;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(p.x - tw / 2, p.y - 62, tw, 20);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(p.x - tw / 2, p.y - 62, tw, 20);
+      ctx.fillStyle = '#000';
+      ctx.fillText(p.chatMsg, p.x, p.y - 49);
+    }
+  }
 }
 
 function drawHeart(x, y, color) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = color;
-  const s = 2;
-  ctx.fillRect(-4*s, -3*s, 3*s, 3*s);
-  ctx.fillRect(1*s, -3*s, 3*s, 3*s);
-  ctx.fillRect(-5*s, -1*s, 10*s, 3*s);
-  ctx.fillRect(-4*s, 2*s, 8*s, 2*s);
-  ctx.fillRect(-2*s, 4*s, 4*s, 2*s);
-  ctx.restore();
+  drawSprite(HEART_GRID, { X: color }, x, y, 2);
 }
 
-// ================== GASTER BLASTER (BICHO VOADOR BRANCO) ==================
+// ================== GASTER BLASTER (SEM BUG DE ACÚMULO) ==================
 function spawnGasterBlaster() {
+  if (blasters.length > 0) return; // Garante que só existe 1 por vez
   const fromLeft = Math.random() < 0.5;
-  const targetY = box.y + 30 + Math.random() * (box.h - 60);
+  const targetY = box.y + 32 + Math.random() * (box.h - 64);
   blasters.push({
-    x: fromLeft ? box.x - 65 : box.x + box.w + 65,
+    x: fromLeft ? box.x - 62 : box.x + box.w + 62,
     y: targetY,
     dir: fromLeft ? 1 : -1,
-    timer: 0, // 0..1s aparece, 1..3s espera carregando, 3..3.8s atira raio gigante
+    timer: 0,
     hitPlayers: false
   });
 }
@@ -521,29 +633,21 @@ function drawGasterBlaster(b) {
   ctx.save();
   ctx.translate(b.x, b.y);
   ctx.scale(b.dir, 1);
+  ctx.globalAlpha = Math.min(1, b.timer / 0.4);
 
-  // Fase 1 (0..1s): Aparece
-  let alpha = Math.min(1, b.timer / 0.4);
-  ctx.globalAlpha = alpha;
-
-  // Crânio voador branco
   ctx.fillStyle = '#000';
   ctx.fillRect(-22, -20, 44, 40);
   ctx.fillStyle = '#fff';
   ctx.fillRect(-19, -17, 38, 34);
-  // Chifres/orelhas do crânio
   ctx.fillRect(-26, -24, 10, 12);
   ctx.fillRect(-26, 12, 10, 12);
-  // Olhos brilhando durante carregamento
   ctx.fillStyle = b.timer >= 1 && b.timer < 3 ? '#00e5ff' : '#000';
   ctx.fillRect(0, -10, 10, 7);
   ctx.fillRect(0, 3, 10, 7);
-  // Boca abrindo quando atira
   const mouthOpen = b.timer >= 3 ? 12 : (b.timer >= 1 ? 5 : 2);
   ctx.fillStyle = '#000';
   ctx.fillRect(10, -mouthOpen, 12, mouthOpen * 2);
 
-  // Aviso de carregamento (1s a 3s)
   if (b.timer >= 1 && b.timer < 3) {
     const pulse = Math.sin(b.timer * 25) * 0.4 + 0.6;
     ctx.strokeStyle = `rgba(0, 229, 255, ${pulse})`;
@@ -556,7 +660,6 @@ function drawGasterBlaster(b) {
     ctx.setLineDash([]);
   }
 
-  // Raio gigante de energia (3s a 3.8s)
   if (b.timer >= 3 && b.timer < 3.8) {
     const beamH = 44 + Math.sin(b.timer * 60) * 6;
     ctx.fillStyle = '#00e5ff';
@@ -564,13 +667,13 @@ function drawGasterBlaster(b) {
     ctx.fillStyle = '#fff';
     ctx.fillRect(18, -beamH / 2, 460, beamH);
   }
-
   ctx.restore();
 }
 // ================== LÓGICA DO JOGO ==================
 function startSolo() {
   isMultiplayer = false;
   document.getElementById('menu-screen').classList.add('hidden');
+  document.getElementById('chat-box').classList.add('hidden');
   mode = 'hall';
 }
 
@@ -578,14 +681,15 @@ function startMultiplayer() {
   isMultiplayer = true;
   const code = document.getElementById('room-code').value || 'SANS01';
   document.getElementById('menu-screen').classList.add('hidden');
+  document.getElementById('chat-box').classList.remove('hidden');
   connectMQTT(code);
   mode = 'hall';
 }
 
 function startDialogue() {
   mode = 'dialogue';
-  dlgIndex = 0;
-  dlgChar = 0;
+  document.getElementById('chat-box').classList.add('hidden');
+  dlgIndex = 0; dlgChar = 0;
   document.getElementById('dialogue-box').classList.remove('hidden');
   document.getElementById('dialogue-box').onclick = advanceDialogue;
   startMusic();
@@ -595,8 +699,7 @@ function advanceDialogue() {
   if (dlgChar < dialogues[dlgIndex].length) {
     dlgChar = dialogues[dlgIndex].length;
   } else {
-    dlgIndex++;
-    dlgChar = 0;
+    dlgIndex++; dlgChar = 0;
     if (dlgIndex >= dialogues.length) {
       document.getElementById('dialogue-box').classList.add('hidden');
       startBattleTurn();
@@ -606,10 +709,11 @@ function advanceDialogue() {
 
 function startBattleTurn() {
   mode = 'battle';
-  battleTimer = 8;
+  battleTimer = 9;
   bones = [];
   blasters = [];
-  blasterCooldown = 0.8;
+  boneCooldown = 0.5;
+  blasterCooldown = 1.6;
   myPlayer.attacked = false;
   Object.values(players).forEach(p => { p.hx = box.x + box.w/2; p.hy = box.y + box.h/2; });
 }
@@ -617,8 +721,9 @@ function startBattleTurn() {
 function startAttackTurn() {
   mode = 'attack';
   attackTimer = 10;
-  barPos = 0;
-  barDir = 1;
+  barPos = 0; barDir = 1;
+  bones = [];
+  blasters = [];
   myPlayer.attacked = false;
   Object.values(players).forEach(p => p.attacked = false);
   document.getElementById('fight-btn').classList.add('ready');
@@ -658,28 +763,47 @@ function applySansDamage(dmg) {
 }
 
 function resetFullGame(fromNet = false) {
-  sansHP = 50;
-  sansDying = false;
-  sansParticles = [];
-  bones = [];
-  blasters = [];
-  myPlayer.hp = 92;
-  myPlayer.dead = false;
-  myPlayer.x = 80;
-  myPlayer.y = 310;
-  myPlayer.nearSans = false;
+  sansHP = 50; sansDying = false; sansParticles = [];
+  bones = []; blasters = [];
+  myPlayer.hp = 92; myPlayer.dead = false;
+  myPlayer.x = 80; myPlayer.y = 310; myPlayer.nearSans = false;
   document.getElementById('fade-overlay').classList.remove('show');
   document.getElementById('dialogue-box').classList.add('hidden');
+  if (isMultiplayer) document.getElementById('chat-box').classList.remove('hidden');
   mode = 'hall';
   if (!fromNet) sendMsg({ type: 'reset' });
 }
 
-// ================== UPDATE ==================
+// ================== TRUQUES DE OSSOS ==================
+function spawnBonePattern() {
+  const pattern = Math.floor(Math.random() * 3);
+  if (pattern === 0) {
+    // Corredor duplo (em cima e embaixo)
+    const gapY = box.y + 45 + Math.random() * (box.h - 90);
+    bones.push({ x: box.x + box.w, y: box.y + (gapY - 35 - box.y) / 2, h: gapY - 35 - box.y, vx: -155, type: 'normal' });
+    const botTop = gapY + 35;
+    bones.push({ x: box.x + box.w, y: botTop + (box.y + box.h - botTop) / 2, h: box.y + box.h - botTop, vx: -155, type: 'normal' });
+  } else if (pattern === 1) {
+    // Osso ondulado (sobe e desce)
+    bones.push({ x: box.x + box.w, y: box.y + box.h / 2, baseY: box.y + box.h / 2, h: 42, vx: -145, t: 0, type: 'wave' });
+  } else {
+    // Osso rápido vindo da esquerda ou direita
+    const fromLeft = Math.random() < 0.5;
+    bones.push({
+      x: fromLeft ? box.x : box.x + box.w,
+      y: box.y + 25 + Math.random() * (box.h - 50),
+      h: 34,
+      vx: fromLeft ? 210 : -210,
+      type: 'fast'
+    });
+  }
+}
+
+// ================== LOOP PRINCIPAL ==================
 let lastTime = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
-
   update(dt);
   draw();
   requestAnimationFrame(loop);
@@ -689,19 +813,18 @@ function update(dt) {
   if (sansShake > 0) sansShake = Math.max(0, sansShake - dt);
   dmgPopups.forEach(p => { p.y -= 25 * dt; p.life -= dt; });
   dmgPopups = dmgPopups.filter(p => p.life > 0);
+  if (sansDying) sansParticles.forEach(pt => { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 150 * dt; });
 
-  if (sansDying) {
-    sansParticles.forEach(pt => { pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 150 * dt; });
-  }
+  Object.values(players).forEach(p => {
+    if (p.chatTimer > 0) p.chatTimer = Math.max(0, p.chatTimer - dt);
+  });
 
-  // Envio de posição (~60ms)
   netT += dt;
-  if (isMultiplayer && netT > 0.06) {
+  if (isMultiplayer && netT > 0.06 && mode !== 'nick' && mode !== 'menu') {
     netT = 0;
     sendMsg({ type: 'pos', pos: myPlayer });
   }
 
-  // Movimento no palácio
   if (mode === 'hall' || mode === 'wait') {
     const spd = 150 * dt;
     if (keys.left) myPlayer.x -= spd;
@@ -720,12 +843,9 @@ function update(dt) {
       } else {
         mode = 'wait';
       }
-    } else if (mode === 'wait') {
-      mode = 'hall';
-    }
+    } else if (mode === 'wait') mode = 'hall';
   }
 
-  // Diálogo
   if (mode === 'dialogue') {
     dlgTimer += dt;
     if (dlgTimer > 0.04) {
@@ -735,10 +855,9 @@ function update(dt) {
     document.getElementById('dialogue-box').textContent = dialogues[dlgIndex].slice(0, dlgChar);
   }
 
-  // Batalha (desviar dos ossos e Gaster Blasters)
   if (mode === 'battle') {
     battleTimer -= dt;
-    const spd = 175 * dt;
+    const spd = 180 * dt;
     if (!myPlayer.dead) {
       if (keys.left) myPlayer.hx -= spd;
       if (keys.right) myPlayer.hx += spd;
@@ -748,61 +867,62 @@ function update(dt) {
       myPlayer.hy = Math.max(box.y + 12, Math.min(box.y + box.h - 12, myPlayer.hy));
     }
 
-    // Spawna ossos
-    if (Math.random() < dt * 2.2) {
-      bones.push({ x: box.x + box.w, y: box.y + 20 + Math.random() * (box.h - 40), vx: -150 });
+    boneCooldown -= dt;
+    if (boneCooldown <= 0) {
+      spawnBonePattern();
+      boneCooldown = 0.85;
     }
-    bones.forEach(b => b.x += b.vx * dt);
-    bones = bones.filter(b => b.x > box.x - 20);
 
-    // Colisão com ossos
+    bones.forEach(b => {
+      b.x += b.vx * dt;
+      if (b.type === 'wave') {
+        b.t += dt;
+        b.y = b.baseY + Math.sin(b.t * 5) * 45;
+      }
+    });
+    bones = bones.filter(b => b.x > box.x - 30 && b.x < box.x + box.w + 30);
+
     if (!myPlayer.dead) {
       for (const b of bones) {
-        if (Math.abs(myPlayer.hx - b.x) < 12 && Math.abs(myPlayer.hy - b.y) < 18) {
+        if (Math.abs(myPlayer.hx - b.x) < 10 && Math.abs(myPlayer.hy - b.y) < b.h / 2) {
           myPlayer.hp = Math.max(0, myPlayer.hp - 12 * dt * 3);
         }
       }
     }
 
-    // Gaster Blasters (1s aparece, 2s espera, atira raio gigante)
-    blasterCooldown -= dt;
-    if (blasterCooldown <= 0) {
-      spawnGasterBlaster();
-      blasterCooldown = 3.2;
+    // Gaster Blaster (1 por vez, sem acumular)
+    if (blasters.length === 0) {
+      blasterCooldown -= dt;
+      if (blasterCooldown <= 0) {
+        spawnGasterBlaster();
+        blasterCooldown = 1.8;
+      }
     }
     blasters.forEach(b => {
       b.timer += dt;
       if (b.timer >= 3 && b.timer < 3.8 && !myPlayer.dead && !b.hitPlayers) {
-        // Verifica se o jogador está dentro do raio horizontal gigante
         if (Math.abs(myPlayer.hy - b.y) < 26) {
-          myPlayer.hp = Math.max(0, myPlayer.hp - 18); // Tira média de vida (18 HP)
+          myPlayer.hp = Math.max(0, myPlayer.hp - 18);
           b.hitPlayers = true;
         }
       }
     });
     blasters = blasters.filter(b => b.timer < 4.0);
 
-    // Verifica morte
     if (myPlayer.hp <= 0) myPlayer.dead = true;
-    const allDead = Object.values(players).every(p => p.dead);
-    if (allDead) {
+    if (Object.values(players).every(p => p.dead)) {
       mode = 'dead';
       document.getElementById('end-title').textContent = 'TENTAR DENOVO?';
       document.getElementById('fade-overlay').classList.add('show');
     }
-
-    if (battleTimer <= 0 && !sansDying) {
-      startAttackTurn();
-    }
+    if (battleTimer <= 0 && !sansDying) startAttackTurn();
   }
 
-  // Turno de ataque (máx 10 segundos)
   if (mode === 'attack') {
     attackTimer -= dt;
     barPos += barDir * dt * 0.9;
     if (barPos >= 1) { barPos = 1; barDir = -1; }
     if (barPos <= 0) { barPos = 0; barDir = 1; }
-
     const allAttacked = Object.values(players).every(p => p.dead || p.attacked);
     if (allAttacked || attackTimer <= 0) {
       document.getElementById('fight-btn').classList.remove('ready');
@@ -810,29 +930,27 @@ function update(dt) {
     }
   }
 
-  // Atualiza HUD HP
   document.getElementById('hp-text').textContent = `HP ${Math.ceil(myPlayer.hp)} / 92`;
   document.getElementById('hp-bar').style.width = `${(myPlayer.hp / 92) * 100}%`;
 }
 
 // ================== RENDERIZAÇÃO ==================
 function drawHall() {
-  // Fundo dourado do Palácio (Judgment Hall)
+  // Palácio dourado fiel ao print
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, 30);
   ctx.fillStyle = '#ffd966';
-  ctx.fillRect(0, 0, W, 280);
-  // Janelas
+  ctx.fillRect(0, 30, W, 250);
   for (let i = 0; i < 3; i++) {
-    const jx = 70 + i * 200;
+    const jx = 80 + i * 200;
     ctx.fillStyle = '#fff5cc';
-    ctx.fillRect(jx, 60, 100, 160);
+    ctx.fillRect(jx, 65, 96, 155);
     ctx.strokeStyle = '#b45f06';
     ctx.lineWidth = 6;
-    ctx.strokeRect(jx, 60, 100, 160);
+    ctx.strokeRect(jx, 65, 96, 155);
   }
-  // Pilares
   ctx.fillStyle = '#a65a0d';
-  for (let i = 0; i < 4; i++) ctx.fillRect(i * 200, 0, 48, 280);
-  // Chão quadriculado
+  for (let i = 0; i < 4; i++) ctx.fillRect(i * 200, 30, 52, 250);
   for (let y = 280; y < H; y += 40) {
     for (let x = 0; x < W; x += 40) {
       ctx.fillStyle = ((x / 40 + y / 40) % 2 === 0) ? '#f6b26b' : '#e69138';
@@ -840,8 +958,8 @@ function drawHall() {
     }
   }
 
-  drawSans(520, 290, 2.5);
-  Object.entries(players).forEach(([id, p]) => drawFrisk(p.x, p.y, id === MY_ID));
+  drawSans(520, 285, 3);
+  Object.entries(players).forEach(([id, p]) => drawFrisk(p, id === MY_ID));
 
   if (mode === 'wait') {
     ctx.fillStyle = '#fff';
@@ -854,45 +972,32 @@ function drawHall() {
 function draw() {
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
+  if (mode === 'hall' || mode === 'wait') { drawHall(); return; }
+  if (mode === 'nick' || mode === 'menu') return;
 
-  if (mode === 'hall' || mode === 'wait') {
-    drawHall();
-    return;
-  }
-
-  // Tela de Batalha / Diálogo
-  if (!sansDying) {
-    drawSans(320, 115, 3.8);
-  } else {
+  if (!sansDying) drawSans(320, 118, 4.5);
+  else {
     ctx.fillStyle = '#fff';
     sansParticles.forEach(pt => ctx.fillRect(pt.x, pt.y, 6, 6));
   }
 
-  // Vida do Sans
   ctx.fillStyle = '#fff';
   ctx.font = '12px "Press Start 2P"';
   ctx.textAlign = 'center';
   ctx.fillText(`SANS HP: ${sansHP}/50`, 320, 32);
 
-  // Arena branca
   ctx.strokeStyle = '#fff';
   ctx.lineWidth = 4;
   ctx.strokeRect(box.x, box.y, box.w, box.h);
 
   if (mode === 'battle') {
-    // Ossos
     ctx.fillStyle = '#fff';
-    bones.forEach(b => ctx.fillRect(b.x - 5, b.y - 16, 10, 32));
-
-    // Gaster Blasters (bichos voadores brancos + raio)
+    bones.forEach(b => ctx.fillRect(b.x - 5, b.y - b.h / 2, 10, b.h));
     blasters.forEach(b => drawGasterBlaster(b));
-
-    // Corações (azul para o jogador local, vermelho para os outros)
     Object.entries(players).forEach(([id, p]) => {
       if (!p.dead) drawHeart(p.hx, p.hy, id === MY_ID ? '#00bfff' : '#ff0000');
     });
   } else if (mode === 'attack') {
-    // Barra de mira
     const bx = box.x + 20, bw = box.w - 40;
     ctx.fillStyle = '#333';
     ctx.fillRect(bx, box.y + 65, bw, 40);
@@ -905,7 +1010,6 @@ function draw() {
     ctx.fillText(`ATACAR! (${Math.ceil(attackTimer)}s)`, 320, box.y + 35);
   }
 
-  // Popups de dano
   dmgPopups.forEach(p => {
     ctx.fillStyle = '#ff3333';
     ctx.font = '16px "Press Start 2P"';
@@ -913,7 +1017,6 @@ function draw() {
   });
 }
 
-// Controles Teclado + D-Pad
 window.addEventListener('keydown', e => {
   if (e.key === 'ArrowUp' || e.key === 'w') keys.up = true;
   if (e.key === 'ArrowDown' || e.key === 's') keys.down = true;
@@ -938,4 +1041,3 @@ requestAnimationFrame(loop);
 </script>
 </body>
 </html>
-
